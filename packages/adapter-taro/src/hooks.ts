@@ -1,52 +1,66 @@
 import Taro from '@tarojs/taro';
 import { useAutoRequest, useSSE, useUploader } from 'alova/client';
+import { createAssert, isFn, isObject, isString } from '@alova/shared';
 import TaroEventSource from './TaroEventSource';
 
 type SelectFileOptions = Parameters<typeof useUploader.selectFile>[0];
 
-/**
- * taro 平台的文件选择器，基于 `Taro.chooseFile`
- */
-const taroSelectFile = ({ multiple, accept }: SelectFileOptions = {}) =>
-  new Promise(resolve => {
-    (Taro as any).chooseFile({
-      count: multiple ? undefined : 1,
-      extension: accept ? [accept] : undefined,
-      success: (res: any) => {
-        resolve(
-          (res.tempFiles || []).map((file: any) => ({
-            file,
-            name: file.name,
-            mimeType: file.type
-          }))
-        );
-      },
-      fail: () => resolve([])
-    });
-  });
+type TaroFileApi = (options?: Record<string, any>) => Promise<any>;
+const taroApis = Taro as unknown as Record<string, TaroFileApi>;
+const assert: ReturnType<typeof createAssert> = createAssert('adapter-taro');
 
 /**
- * 识别 taro 选择的临时文件对象（含 `path` 字段），直接作为上传文件使用
+ * Normalizes the response of taro file-selection APIs into a unified AlovaRawFile list.
+ * Different APIs return different fields: chooseImage/chooseMedia return `tempFiles`,
+ * while chooseImage also returns `tempFilePaths`.
+ */
+const normalizeTempFiles = (res: any) => {
+  const rawFiles = res.tempFiles || (res.tempFilePaths || []).map((path: string) => ({ path }));
+  return (rawFiles || []).map((file: any) => ({
+    file,
+    name: file.name || (file.path || '').split('/').pop() || 'file',
+    mimeType: file.type
+  }));
+};
+
+/**
+ * File selector for the taro platform:
+ * `method` specifies which Taro API to use (chooseImage/chooseVideo/chooseMedia/chooseMessageFile/chooseFile),
+ * defaulting to `chooseImage`; `config` is passed through to the corresponding API.
+ * `accept`/`multiple` are ignored (`count` is controlled via `config`).
+ */
+const taroSelectFile = async ({ method = 'chooseImage', config }: SelectFileOptions = {}) => {
+  const api = taroApis[method];
+  assert(isFn(api), `unsupported selectFile method: ${method}`);
+  const res = await api({ ...config });
+  return normalizeTempFiles(res);
+};
+
+/**
+ * Identifies temporary file objects selected by taro (with a `path` field),
+ * used directly as the upload file.
  */
 const taroFileConverter = {
   name: 'taro-file',
-  is: (rawFile: any) => !!rawFile?.file && typeof rawFile.file === 'object' && typeof rawFile.file.path === 'string',
+  is: (rawFile: any) => isObject(rawFile?.file) && isString(rawFile.file.path),
   convert: (rawFile: any) => rawFile.file
 };
 
 /**
- * 在 taro 适配器中自动注入平台相关的 hook 配置：
- * - `useSSE.EventSource`：使用 taro 的 EventSource 实现
- * - `useUploader.selectFile` / `useUploader.converters`：使用 taro 的文件选择与类型转换
- * - `useAutoRequest.onNetwork` / `onFocus` / `onVisibility`：使用 taro 的网络/前台监听
+ * Automatically injects platform-specific hook configurations inside the taro adapter:
+ * - `useSSE.EventSource`: uses the taro EventSource implementation
+ * - `useUploader.selectFile` / `useUploader.converters`: uses taro's file selection and type conversion
+ * - `useAutoRequest.onNetwork` / `onFocus` / `onVisibility`: uses taro's network/foreground listeners
  */
 export const setupHooks = () => {
   useSSE.EventSource = TaroEventSource;
 
-  useUploader.selectFile = taroSelectFile as typeof useUploader.selectFile;
-  if (!useUploader.converters.some(({ name }) => name === taroFileConverter.name)) {
-    useUploader.converters.push(taroFileConverter as any);
-  }
+  useUploader.selectFile = taroSelectFile;
+  // On mini-program platforms, browser globals like HTMLCanvasElement/File/Blob/ArrayBuffer do not exist,
+  // so the default converters' `is` checks would throw a ReferenceError when referencing these undefined globals.
+  // Therefore we keep only the base64 converter and re-add the taro platform file converter.
+  useUploader.converters = useUploader.converters.filter(({ name }) => name === 'base64');
+  useUploader.converters.push(taroFileConverter);
 
   useAutoRequest.onNetwork = notify => {
     const handle = (res: any) => {

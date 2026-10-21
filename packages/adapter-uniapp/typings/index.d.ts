@@ -100,3 +100,24 @@ export declare const uniappMockResponse: MockResponse<
   | UniNamespace.DownloadSuccessData,
   UniNamespace.RequestSuccessCallbackResult['header']
 >;
+
+/**
+ * 扩展原生 File 类型，添加小程序的本地文件路径。
+ *
+ * uni-app 重写了 `useUploader` 的 `selectFile`，在小程序端通过 `chooseImage` /
+ * `chooseMedia` 等 API 选择文件后，会把平台返回的临时路径 `path` 直接挂载到
+ * File 对象上，再作为 `uni.uploadFile` 的 `filePath` 传入。由于原生 DOM `File`
+ * 类型没有 `path` 属性，在 TS 中取 `file.path` 会报错。这里通过全局接口合并
+ * 进行扩展，只要项目中安装了 `@alova/adapter-uniapp`（其类型入口会自动被加载），
+ * `File.path` 即可在编译期生效，无需额外声明。
+ */
+declare global {
+  interface File {
+    /**
+     * 小程序端选择的临时文件本地路径，作为上传请求的 filePath 使用。
+     */
+    path: string;
+  }
+}
+
+export {};

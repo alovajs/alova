@@ -111,6 +111,13 @@ export interface AlovaRawFile<F = AlovaUploaderFileType[keyof AlovaUploaderFileT
   mimeType?: string;
 }
 
+/**
+ * 文件选择使用的 API（多端适配器生效，如 `@alova/adapter-uniapp` / `@alova/adapter-taro`）。
+ * 小程序端 `chooseFile` 可能不可用，常用 `chooseImage`/`chooseMedia`/`chooseVideo`/`chooseMessageFile`。
+ * @default 'chooseImage'
+ */
+export type FileMethod = 'chooseImage' | 'chooseVideo' | 'chooseMedia' | 'chooseMessageFile' | 'chooseFile';
+
 export interface FileAppendOptions {
   /**
    * The position in the fileList to start appending.
@@ -130,6 +137,16 @@ export interface FileAppendOptions {
    * @see https://developer.mozilla.org/docs/Web/HTML/Reference/Elements/input/file#accept
    */
   accept?: string;
+
+  /**
+   * The API used to select files（多端适配器生效）。默认 `chooseImage`。
+   */
+  method?: FileMethod;
+
+  /**
+   * Options passed through to the corresponding API（count/sourceType/mediaType/extension 等），多端适配器生效。
+   */
+  config?: Record<string, any>;
 }
 
 export interface UploadExposure<AG extends AlovaGenerics, Args extends any[] = any[], M extends Mode = 'each'> {

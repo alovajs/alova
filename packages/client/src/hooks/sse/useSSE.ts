@@ -85,7 +85,7 @@ const useSSE = <Data = any, AG extends AlovaGenerics = AlovaGenerics, Args exten
   } = config;
   // ! Temporarily does not support specifying abortLast
   const abortLast = trueValue;
-  const { create, ref, onMounted, onUnmounted, objectify, exposeProvider, memorize, effectEvent } =
+  const { create, computed, ref, onMounted, onUnmounted, objectify, exposeProvider, memorize, effectEvent } =
     statesHookHelper<AG>(promiseStatesHook());
 
   const usingArgs = ref<[...Args, ...any[]]>([] as any);
@@ -94,7 +94,9 @@ const useSSE = <Data = any, AG extends AlovaGenerics = AlovaGenerics, Args exten
 
   const data = create(initialData as Data, 'data');
   const readyState = create(SSEHookReadyState.CLOSED, 'readyState');
-  const loading = create(falseValue, 'loading');
+  // `loading` is derived from `readyState`: it's false only when closed,
+  // and true while connecting or open.
+  const loading = computed(() => readyState.v !== SSEHookReadyState.CLOSED, [readyState], 'loading');
   const exposedEventSource = create(undefinedValue as EventSourceFetch | undefined, 'eventSource');
 
   let methodInstance = getHandlerMethod(handler);
@@ -265,7 +267,6 @@ const useSSE = <Data = any, AG extends AlovaGenerics = AlovaGenerics, Args exten
   const esOpen = memorize(() => {
     // resolve the promise returned when using send()
     readyState.v = SSEHookReadyState.OPEN;
-    loading.v = falseValue;
     promiseThen(createSSEEvent(MessageType.Open), event => eventManager.emit(SSEOpenEventKey, event));
     // ! Must be resolved after calling onOpen
     sendPromiseObject.current?.resolve();
@@ -273,7 +274,6 @@ const useSSE = <Data = any, AG extends AlovaGenerics = AlovaGenerics, Args exten
 
   const esError = memorize((event: EventSourceFetchEvent) => {
     readyState.v = SSEHookReadyState.CLOSED;
-    loading.v = falseValue;
     promiseThen(
       createSSEEvent(MessageType.Error, event.error || newInstance(Error, 'SSE Error')),
       sendSSEEvent(event => eventManager.emit(SSEMessageEventKey, event)) as any
@@ -309,7 +309,6 @@ const useSSE = <Data = any, AG extends AlovaGenerics = AlovaGenerics, Args exten
     es.removeEventListener(MessageType.Message, esMessage);
     es.removeEventListener(MessageType.Close, close);
     readyState.v = SSEHookReadyState.CLOSED;
-    loading.v = falseValue;
     // After eventSource is closed, unregister all custom events
     // Otherwise it may cause memory leaks
     customEventMap.current.forEach(([_, eventTrigger], eventName) => {
@@ -345,7 +344,6 @@ const useSSE = <Data = any, AG extends AlovaGenerics = AlovaGenerics, Args exten
 
     // Mark as connecting immediately so the state reflects the in-flight request even while `beforeRequest` resolves.
     readyState.v = SSEHookReadyState.CONNECTING;
-    loading.v = trueValue;
 
     // Call the global `beforeRequest` hook so that unified request handling (e.g. adding auth headers/params)
     // also applies to SSE. This is consistent with the behavior in `sendRequest`.

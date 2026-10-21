@@ -93,9 +93,9 @@ describe('vue => useSSE', () => {
     expect(loading.value).toBeTruthy();
     expect(readyState.value).toStrictEqual(SSEHookReadyState.CONNECTING);
 
-    // after the connection opens, `loading` turns false
+    // after the connection opens, `loading` stays true (only closed means not loading)
     await sendPromise;
-    expect(loading.value).toBeFalsy();
+    expect(loading.value).toBeTruthy();
     expect(readyState.value).toStrictEqual(SSEHookReadyState.OPEN);
 
     close();

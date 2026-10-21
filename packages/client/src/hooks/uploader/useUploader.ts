@@ -354,15 +354,12 @@ function useUploader<AG extends AlovaGenerics = AlovaGenerics, M extends Mode = 
     upload,
     abort,
     onSuccess: (handler: (event: AlovaSuccessEvent<AG, any[]>) => void) => {
-      // Auto-unbind on the calling component's unmount (#834/#846).
       effectEvent(() => eventManager.on(KEY_SUCCESS, handler));
     },
     onError: (handler: (event: AlovaErrorEvent<AG, any[]>) => void) => {
-      // Auto-unbind on the calling component's unmount (#834/#846).
       effectEvent(() => eventManager.on(KEY_ERROR, handler));
     },
     onComplete: (handler: (event: AlovaCompleteEvent<AG, any[]>) => void) => {
-      // Auto-unbind on the calling component's unmount (#834/#846).
       effectEvent(() => eventManager.on(KEY_COMPLETE, handler));
     }
   });
