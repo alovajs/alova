@@ -17,6 +17,7 @@ import {
   promiseThen,
   pushItem,
   setTimeoutFn,
+  throttle,
   undefinedValue,
   usePromise
 } from '@alova/shared';
@@ -28,6 +29,7 @@ import {
   MethodRequestConfig,
   MethodType,
   ProgressHandler,
+  ProgressUpdater,
   RequestBody
 } from '~/typings';
 import sendRequest from './functions/sendRequest';
@@ -35,6 +37,30 @@ import sendRequest from './functions/sendRequest';
 const offEventCallback = (offHandler: any, handlers: any[]) => () => {
   const index = handlers.indexOf(offHandler);
   index >= 0 && handlers.splice(index, 1);
+};
+
+/**
+ * The default throttle time of upload/download progress events, unit is millisecond.
+ */
+const DEFAULT_PROGRESS_THROTTLE_TIME = 300;
+
+/**
+ * Throttle the progress updater with the shared throttle function.
+ * The progress event with `loaded === total` breaks through the throttle window via `flush()`,
+ * otherwise the progress state may be stuck at an unfinished value.
+ * @param updater the real progress updater
+ * @param throttleTime throttle time, unit is millisecond, `0` or negative value means no throttling
+ * @returns throttled progress updater
+ */
+const throttleProgressUpdater = (updater: ProgressUpdater, throttleTime: number): ProgressUpdater => {
+  if (!(throttleTime > 0)) {
+    return updater;
+  }
+  const throttledUpdater = throttle(updater, throttleTime);
+  return (loaded, total) => {
+    throttledUpdater(loaded, total);
+    loaded === total && throttledUpdater.flush();
+  };
 };
 
 export default class Method<AG extends AlovaGenerics = any> {
@@ -160,9 +186,21 @@ export default class Method<AG extends AlovaGenerics = any> {
   public send(forceRequest = falseValue): Promise<AG['Responded']> {
     const instance = this;
     const { response, onDownload, onUpload, abort, fromCache } = sendRequest(instance, forceRequest);
+    const throttleTime = instance.config.throttle ?? DEFAULT_PROGRESS_THROTTLE_TIME;
     len(instance.dhs) > 0 &&
-      onDownload((loaded, total) => forEach(instance.dhs, handler => handler({ loaded, total })));
-    len(instance.uhs) > 0 && onUpload((loaded, total) => forEach(instance.uhs, handler => handler({ loaded, total })));
+      onDownload(
+        throttleProgressUpdater(
+          (loaded, total) => forEach(instance.dhs, handler => handler({ loaded, total })),
+          throttleTime
+        )
+      );
+    len(instance.uhs) > 0 &&
+      onUpload(
+        throttleProgressUpdater(
+          (loaded, total) => forEach(instance.uhs, handler => handler({ loaded, total })),
+          throttleTime
+        )
+      );
 
     // The interrupt function is bound to the method instance for each request. The user can also interrupt the current request through method instance.abort()
     const { promise: abortPromise, resolve: abortResolve } = usePromise<void>();

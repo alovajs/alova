@@ -6,6 +6,7 @@ import {
   ObjectCls,
   PromiseCls,
   STORAGE_RESTORE,
+  clearTimeoutTimer,
   falseValue,
   filterItem,
   forEach,
@@ -247,6 +248,73 @@ export const sloughConfig = <T>(config: T | ((...args: any[]) => T), args: any[]
   isFn(config) ? config(...args) : config;
 export const sloughFunction = <T, U>(arg: T | undefined, defaultFn: U) =>
   isFn(arg) ? arg : ![falseValue, nullValue].includes(arg as any) ? defaultFn : noop;
+
+/**
+ * Create a debounce function and trigger the function immediately when delay is 0
+ * Scenario: When calling useWatcher and setting immediate to true, the first call must be executed
+ * immediately, otherwise it will cause a delayed call
+ * @param fn callback function
+ * @param delay Delay description, dynamic delay can be achieved when set as a function
+ * @returns Delayed callback function
+ */
+export const debounce = (fn: GeneralFn, delay: number | ((...args: any[]) => number)) => {
+  let timer: any = nullValue;
+  return function debounceFn(this: any, ...args: any[]) {
+    const bindFn = fn.bind(this, ...args);
+    const delayMill = isNumber(delay) ? delay : delay(...args);
+    timer && clearTimeoutTimer(timer);
+    if (delayMill > 0) {
+      timer = setTimeoutFn(bindFn, delayMill);
+    } else {
+      bindFn();
+    }
+  };
+};
+
+/**
+ * Throttle a function. The first call fires immediately. Subsequent calls within `wait` ms are
+ * throttled, but the LAST one (tail frame) is guaranteed to fire when the window ends.
+ * When `wait <= 0` throttling is disabled (passthrough).
+ * The returned function also provides `flush()` to trigger the pending call immediately, which is
+ * useful when the final progress event should not wait until the window ends.
+ * @param fn callback function
+ * @param wait throttle window in ms
+ * @returns throttled function with a `flush` method
+ */
+export const throttle = <T extends GeneralFn>(fn: T, wait = 0): T & { flush: () => void } => {
+  let lastCallTime = 0;
+  let timer: NodeJS.Timeout | number | undefined = undefinedValue;
+  let lastArgs: Parameters<T> | null = nullValue;
+  const invoke = () => {
+    lastCallTime = getTime();
+    timer = undefinedValue;
+    if (lastArgs) {
+      const args = lastArgs;
+      lastArgs = nullValue;
+      fn(...args);
+    }
+  };
+
+  const throttled = ((...args: Parameters<T>) => {
+    if (!(wait > 0)) {
+      fn(...args);
+      return;
+    }
+    lastArgs = args;
+    const remaining = wait - (getTime() - lastCallTime);
+    if (remaining <= 0) {
+      if (timer !== undefinedValue) {
+        clearTimeoutTimer(timer);
+        timer = undefinedValue;
+      }
+      invoke();
+    } else if (timer === undefinedValue) {
+      timer = setTimeoutFn(invoke, remaining);
+    }
+  }) as T & { flush: () => void };
+  throttled.flush = invoke;
+  return throttled;
+};
 
 /**
  * Create an executor that calls multiple times synchronously and only executes it once asynchronously

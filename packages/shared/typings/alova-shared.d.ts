@@ -161,6 +161,15 @@ interface MethodRequestConfig {
    * Request header
    */
   headers: Arg;
+  /**
+   * Throttle time of upload/download progress events, in milliseconds.
+   * Too many progress events may overwhelm the browser, so the progress callbacks will be triggered
+   * at most once in each throttle time window. The first progress event in a window and the completed
+   * progress event whose `loaded` equals `total` are always triggered immediately.
+   * Set to `0` to disable the throttling.
+   * @default 300
+   */
+  throttle?: number;
 }
 //#endregion
 //#region src/function.d.ts
@@ -367,6 +376,34 @@ declare const newInstance: <
 declare const sloughConfig: <T>(config: T | ((...args: any[]) => T), args?: any[]) => T;
 declare const sloughFunction: <T, U>(arg: T | undefined, defaultFn: U) => (() => void) | U | (T & GeneralFn);
 /**
+ * Create a debounce function and trigger the function immediately when delay is 0
+ * Scenario: When calling useWatcher and setting immediate to true, the first call must be executed
+ * immediately, otherwise it will cause a delayed call
+ * @param fn callback function
+ * @param delay Delay description, dynamic delay can be achieved when set as a function
+ * @returns Delayed callback function
+ */
+declare const debounce: (
+  fn: GeneralFn,
+  delay: number | ((...args: any[]) => number)
+) => (this: any, ...args: any[]) => void;
+/**
+ * Throttle a function. The first call fires immediately. Subsequent calls within `wait` ms are
+ * throttled, but the LAST one (tail frame) is guaranteed to fire when the window ends.
+ * When `wait <= 0` throttling is disabled (passthrough).
+ * The returned function also provides `flush()` to trigger the pending call immediately, which is
+ * useful when the final progress event should not wait until the window ends.
+ * @param fn callback function
+ * @param wait throttle window in ms
+ * @returns throttled function with a `flush` method
+ */
+declare const throttle: <T extends GeneralFn>(
+  fn: T,
+  wait?: number
+) => T & {
+  flush: () => void;
+};
+/**
  * Create an executor that calls multiple times synchronously and only executes it once asynchronously
  */
 declare const createSyncOnceRunner: (delay?: number) => (fn: () => void) => void;
@@ -540,6 +577,7 @@ export {
   createAsyncQueue,
   createEventManager,
   createSyncOnceRunner,
+  debounce,
   decorateEvent,
   deepClone,
   defineProperty,
@@ -594,6 +632,7 @@ export {
   sloughConfig,
   sloughFunction,
   splice,
+  throttle,
   trueValue,
   type,
   typeOf,

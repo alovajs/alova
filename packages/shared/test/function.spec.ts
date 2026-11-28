@@ -3,6 +3,7 @@ import {
   buildCompletedURL,
   createAsyncQueue,
   createSyncOnceRunner,
+  debounce,
   deepClone,
   getConfig,
   getContext,
@@ -17,6 +18,7 @@ import {
   isString,
   key,
   omit,
+  throttle,
   uuid,
   walkObject
 } from '@/function';
@@ -808,5 +810,112 @@ describe('shared functions', () => {
     expect(clonedEmpty.emptyArr).not.toBe(originalEmpty.emptyArr);
     expect(clonedEmpty.nested.emptyObj).not.toBe(originalEmpty.nested.emptyObj);
     expect(clonedEmpty.nested.emptyArr).not.toBe(originalEmpty.nested.emptyArr);
+  });
+});
+
+describe('debounce and throttle', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('function debounce: trigger immediately when delay is 0', () => {
+    const fn = vi.fn();
+    const debounced = debounce(fn, 0);
+    debounced('a');
+    debounced('b');
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn).toHaveBeenNthCalledWith(1, 'a');
+    expect(fn).toHaveBeenNthCalledWith(2, 'b');
+  });
+
+  test('function debounce: only the last call is triggered after the delay with args and context preserved', async () => {
+    const fn = vi.fn();
+    const context = { name: 'context' };
+    let receivedThis: any;
+    const debounced = debounce(function (this: typeof context, arg: string) {
+      receivedThis = this;
+      fn(arg);
+    }, 100);
+    debounced.call(context, 'a');
+    debounced.call(context, 'b');
+    expect(fn).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(99);
+    expect(fn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn).toHaveBeenCalledWith('b');
+    expect(receivedThis).toBe(context);
+  });
+
+  test('function debounce: support dynamic delay getter', async () => {
+    const fn = vi.fn();
+    const debounced = debounce(fn, (delay: number) => delay * 10);
+    debounced(5);
+    await vi.advanceTimersByTimeAsync(49);
+    expect(fn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn).toHaveBeenCalledWith(5);
+  });
+
+  test('function throttle: passthrough when wait is not positive', () => {
+    const fn = vi.fn();
+    const throttled = throttle(fn, 0);
+    throttled(1);
+    throttled(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn).toHaveBeenNthCalledWith(1, 1);
+    expect(fn).toHaveBeenNthCalledWith(2, 2);
+  });
+
+  test('function throttle: leading call fires immediately and the latest call in window fires at the end', async () => {
+    const fn = vi.fn();
+    const throttled = throttle(fn, 100);
+    throttled('a');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn).toHaveBeenLastCalledWith('a');
+
+    throttled('b');
+    throttled('c');
+    expect(fn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(fn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn).toHaveBeenLastCalledWith('c');
+
+    // A new leading call fires after another throttle window has elapsed
+    await vi.advanceTimersByTimeAsync(100);
+    throttled('d');
+    expect(fn).toHaveBeenCalledTimes(3);
+    expect(fn).toHaveBeenLastCalledWith('d');
+    throttled('e');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fn).toHaveBeenCalledTimes(4);
+    expect(fn).toHaveBeenLastCalledWith('e');
+  });
+
+  test('function throttle: flush triggers the pending call immediately without duplication', async () => {
+    const fn = vi.fn();
+    const throttled = throttle(fn, 100);
+    throttled(1);
+    throttled(2);
+    throttled(3);
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    throttled.flush();
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn).toHaveBeenLastCalledWith(3);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fn).toHaveBeenCalledTimes(2);
+
+    // No pending call, flushing does nothing
+    throttled.flush();
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 });

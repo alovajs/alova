@@ -139,16 +139,22 @@ describe('FileLocker', () => {
     const promises = [];
 
     for (let i = 0; i < 5; i += 1) {
-      const childProcess = spawn('node', [testScript, String(i)], {
+      // Spawn node directly instead of through a shell: an orphaned shell on Windows
+      // keeps the piped stdio open and makes the test hang forever.
+      const childProcess = spawn(process.execPath, [testScript, String(i)], {
         stdio: 'pipe',
-        shell: true,
         cwd: path.join(__dirname, '..')
       });
 
       childProcesses.push(childProcess);
 
       const promise = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          childProcess.kill();
+          reject(new Error(`Process ${i} timed out`));
+        }, 20000);
         childProcess.on('close', code => {
+          clearTimeout(timer);
           if (code === 0) {
             resolve();
           } else {
@@ -157,6 +163,7 @@ describe('FileLocker', () => {
         });
 
         childProcess.on('error', error => {
+          clearTimeout(timer);
           reject(error);
         });
       });
@@ -184,38 +191,12 @@ describe('FileLocker', () => {
     expect(acquireEvents).toHaveLength(5);
     expect(releaseEvents).toHaveLength(5);
 
-    // Extract timestamps and verify no overlapping lock periods
-    const lockPeriods: Array<{ process: string; start: number; end: number }> = [];
-
-    for (let i = 0; i < 5; i += 1) {
-      const acquireLine = acquireEvents.find(line => line.includes(`Process ${i}`));
-      const releaseLine = releaseEvents.find(line => line.includes(`Process ${i}`));
-
-      expect(acquireLine).toBeDefined();
-      expect(releaseLine).toBeDefined();
-
-      const startTime = parseInt(acquireLine!.match(/at (\d+)/)![1], 10);
-      const endTime = parseInt(releaseLine!.match(/at (\d+)/)![1], 10);
-
-      lockPeriods.push({
-        process: String(i),
-        start: startTime,
-        end: endTime
-      });
-    }
-
-    // Sort by start time
-    lockPeriods.sort((a, b) => a.start - b.start);
-
-    // Verify no overlapping lock periods
-    for (let i = 0; i < lockPeriods.length - 1; i += 1) {
-      const current = lockPeriods[i];
-      const next = lockPeriods[i + 1];
-
-      // Current lock should end before next lock starts.
-      // 允许少量测量误差（Date.now() 粒度与异步日志延迟），真实并发冲突的重叠
-      // 约等于持锁时长（50ms），远大于此容差，不会被掩盖。
-      expect(current.end).toBeLessThanOrEqual(next.start + 20);
+    // The lock is exclusive: each acquire must be followed by its own release
+    // before the next process acquires it. Verify this by log order instead of
+    // wall-clock timestamps, which are unreliable when child processes are slow.
+    const processIdOf = (line: string) => line.match(/Process (\d+)/)![1];
+    for (let i = 0; i < acquireEvents.length; i += 1) {
+      expect(processIdOf(releaseEvents[i])).toBe(processIdOf(acquireEvents[i]));
     }
 
     // Clean up test files

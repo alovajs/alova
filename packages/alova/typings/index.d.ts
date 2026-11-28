@@ -155,6 +155,16 @@ export interface MethodRequestConfig {
    * Request header
    */
   headers: Arg;
+
+  /**
+   * Throttle time of upload/download progress events, in milliseconds.
+   * Too many progress events may overwhelm the browser, so the progress callbacks will be triggered
+   * at most once in each throttle time window. The first progress event in a window and the completed
+   * progress event whose `loaded` equals `total` are always triggered immediately.
+   * Set to `0` to disable the throttling.
+   * @default 300
+   */
+  throttle?: number;
 }
 export type AlovaMethodConfig<AG extends AlovaGenerics, Responded, Transformed> = {
   /**

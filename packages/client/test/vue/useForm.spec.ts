@@ -1,7 +1,7 @@
 import { accessAction, actionDelegationMiddleware, useForm } from '@/index';
 import VueHook from '@/statesHook/vue';
 import { getMethodInternalKey } from '@alova/shared';
-import { fireEvent, render, screen } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import { AlovaGenerics, Method, createAlova } from 'alova';
 import { delay, untilCbCalled } from 'root/testUtils';
 import { mockRequestAdapter } from '~/test/mockData';
@@ -15,6 +15,20 @@ const alovaInst = createAlova({
   baseURL: 'http://localhost:8080',
   statesHook: VueHook,
   requestAdapter: mockRequestAdapter,
+  cacheLogger: false
+});
+// an alova instance whose request takes 100ms, it's used to observe the in-flight status.
+const slowAlovaInst = createAlova({
+  baseURL: 'http://localhost:8080',
+  statesHook: VueHook,
+  requestAdapter: () => ({
+    response: () =>
+      new Promise<any>(resolve => {
+        setTimeout(() => resolve({ code: 200, data: 'ok' }), 100);
+      }),
+    headers: () => Promise.resolve({}),
+    abort: () => {}
+  }),
   cacheLogger: false
 });
 describe('vue => useForm', () => {
@@ -452,5 +466,339 @@ describe('vue => useForm', () => {
     await untilCbCalled(onSuccess);
     expect(successFn).toHaveBeenCalledTimes(2);
     expect(completeFn).toHaveBeenCalledTimes(2);
+  });
+
+  test('should load initial form data when initialForm is a sync function', async () => {
+    const poster = vi.fn((data: any) => alovaInst.Post('/saveData', data));
+    const initialFormFn = vi.fn(() => ({
+      name: 'Ming',
+      age: '18'
+    }));
+    const { form, status } = useForm(poster, {
+      initialForm: initialFormFn
+    });
+
+    // the form data is empty before the initial form data is loaded
+    expect(form.value).toStrictEqual({});
+    expect(status.value).toBe('');
+
+    await delay(50);
+    expect(initialFormFn).toHaveBeenCalledTimes(1);
+    expect(form.value).toStrictEqual({
+      name: 'Ming',
+      age: '18'
+    });
+    expect(status.value).toBe('');
+  });
+
+  test('should load initial form data asynchronously and set status to loading', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData', data);
+    const loadedForm = {
+      name: 'Hong',
+      age: '22'
+    };
+    const initialFormFn = vi.fn(
+      () =>
+        new Promise<typeof loadedForm>(resolve => {
+          setTimeout(() => resolve(loadedForm), 100);
+        })
+    );
+    const { form, status } = useForm(poster, {
+      initialForm: initialFormFn
+    });
+    expect(status.value).toBe('');
+
+    // the initial form data is loading after mounted(~10ms)
+    await delay(50);
+    expect(status.value).toBe('loading');
+    expect(form.value).toStrictEqual({});
+
+    await delay(100);
+    expect(status.value).toBe('');
+    expect(form.value).toStrictEqual(loadedForm);
+    expect(initialFormFn).toHaveBeenCalledTimes(1);
+  });
+
+  test('should set value to form first and overwrite it with the result of handle', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData', data);
+    const value = {
+      name: '',
+      age: ''
+    };
+    const loadedForm = {
+      name: 'Ming',
+      age: '18'
+    };
+    const handle = vi.fn(() => Promise.resolve(loadedForm));
+    const { form, status } = useForm(poster, {
+      initialForm: { value, handle }
+    });
+
+    // the fallback value is set to form synchronously
+    expect(form.value).toStrictEqual(value);
+    expect(status.value).toBe('');
+
+    await delay(50);
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(form.value).toStrictEqual(loadedForm);
+    expect(status.value).toBe('');
+  });
+
+  test('should set status to submitting when form is submitting', async () => {
+    const poster = (data: any) => slowAlovaInst.Post('/saveData', data);
+    const initialForm = {
+      name: '',
+      age: ''
+    };
+    const { form, status, send } = useForm(poster, {
+      initialForm
+    });
+    expect(status.value).toBe('');
+
+    const promise = send(form.value);
+    // the request is sent asynchronously, wait for it to start
+    await delay(20);
+    expect(status.value).toBe('submitting');
+
+    await promise;
+    expect(status.value).toBe('');
+  });
+
+  test('should send request immediately after initial form data is loaded', async () => {
+    const poster = vi.fn((data: any) => alovaInst.Post('/saveData?immediateLoad=1', data));
+    const loadedForm = {
+      name: 'Ming',
+      age: '18'
+    };
+    const { form, data, onSuccess } = useForm(poster, {
+      initialForm: () =>
+        new Promise<typeof loadedForm>(resolve => {
+          setTimeout(() => resolve(loadedForm), 50);
+        }),
+      immediate: true
+    });
+
+    // the request is not sent before the initial form data is loaded
+    await delay(20);
+    expect(poster).not.toHaveBeenCalled();
+
+    const { data: dataRaw } = await untilCbCalled(onSuccess);
+    expect(poster).toHaveBeenCalledTimes(1);
+    expect(poster).lastCalledWith(loadedForm);
+    expect(form.value).toStrictEqual(loadedForm);
+    expect(dataRaw).toStrictEqual({
+      code: 200,
+      data: loadedForm
+    });
+    expect(data.value).toStrictEqual({
+      code: 200,
+      data: loadedForm
+    });
+  });
+
+  test('should reset form data when set resetAfterSubmit to true', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?resetAfterSubmit=1', data);
+    const initialForm = {
+      name: '',
+      age: ''
+    };
+    const { form, send } = useForm(poster, {
+      initialForm,
+      resetAfterSubmit: true
+    });
+
+    form.value.name = 'Ming';
+    form.value.age = '18';
+
+    await send(form.value);
+    // Data will be reset after form data is submitted
+    expect(form.value).toStrictEqual(initialForm);
+  });
+
+  test('should reset to the fallback value after submitting when initialForm contains value and handle', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?resetAfterSubmit=2', data);
+    const value = {
+      name: '',
+      age: ''
+    };
+    const loadedForm = {
+      name: 'Ming',
+      age: '18'
+    };
+    const { form, send } = useForm(poster, {
+      initialForm: {
+        value,
+        handle: () => Promise.resolve(loadedForm)
+      },
+      resetAfterSubmit: true
+    });
+
+    await delay(50);
+    expect(form.value).toStrictEqual(loadedForm);
+
+    await send();
+    // the form data is reset to the fallback value after submission
+    expect(form.value).toStrictEqual(value);
+  });
+
+  test('should reset to empty object when initialForm is a function', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?resetFn=1', data);
+    const loadedForm = {
+      name: 'Ming',
+      age: '18'
+    };
+    const initialFormFn = vi.fn(() => Promise.resolve(loadedForm));
+    const { form, reset } = useForm(poster, {
+      initialForm: initialFormFn
+    });
+
+    await delay(50);
+    expect(form.value).toStrictEqual(loadedForm);
+
+    form.value.name = 'Hong';
+    // same as `{ handle }`: the default static initial form data is `{}`
+    reset();
+    expect(form.value).toStrictEqual({});
+    expect(initialFormFn).toHaveBeenCalledTimes(1);
+  });
+
+  test('should load form data from the method returned by initialForm', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?methodInitial=1', data);
+    // Method extends Promise, so awaiting it gives the response data as form data
+    const { form, status } = useForm(poster, {
+      initialForm: () => alovaInst.Post('/detail2', { name: 'Ming' })
+    });
+
+    expect(form.value).toStrictEqual({});
+    await delay(100);
+    expect(form.value).toStrictEqual({ id: 10, name: 'Ming' });
+    expect(status.value).toBe('');
+  });
+
+  test('should use empty object as fallback value when initialForm only sets handle', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?handleDefault=1', data);
+    const loadedForm = {
+      name: 'Ming',
+      age: '18'
+    };
+    const { form, reset } = useForm(poster, {
+      initialForm: {
+        handle: async () => {
+          await delay(50);
+          return loadedForm;
+        }
+      }
+    });
+    // value defaults to {}
+    expect(form.value).toStrictEqual({});
+
+    // Wait for the async handle instead of relying on a fixed delay under load
+    await waitFor(() => expect(form.value).toStrictEqual(loadedForm));
+
+    form.value.name = 'Hong';
+    reset();
+    // reset restores the fallback value
+    expect(form.value).toStrictEqual({});
+  });
+
+  test('should override initial form handle data with draft data when store enabled', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?draftPriority=1', data);
+    const value = {
+      name: '',
+      age: ''
+    };
+    const draft = {
+      name: 'Draft',
+      age: '30'
+    };
+    // store draft in advance to simulate a page refresh
+    alovaInst.l2Cache.set(getStoragedKey(poster(value)), draft);
+
+    const { form, onRestore } = useForm(poster, {
+      initialForm: {
+        value,
+        handle: async () => {
+          await delay(50);
+          return {
+            name: 'Remote',
+            age: '18'
+          };
+        }
+      },
+      store: true
+    });
+    const restoreHandler = vi.fn();
+    onRestore(restoreHandler);
+
+    // draft data is restored after the handle response, so it wins
+    await delay(150);
+    expect(form.value).toStrictEqual(draft);
+    expect(restoreHandler).toHaveBeenCalledTimes(1);
+  });
+
+  test('should support custom async draft store', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?customStore=1', data);
+    const value = {
+      name: '',
+      age: ''
+    };
+    const draft = {
+      name: 'Draft',
+      age: '30'
+    };
+    const save = vi.fn(() => Promise.resolve());
+    const restore = vi.fn(() => Promise.resolve(draft));
+    const restoreHandler = vi.fn();
+    const { form, reset, onRestore } = useForm(poster, {
+      initialForm: {
+        value,
+        handle: async () => {
+          await delay(50);
+          return {
+            name: 'Remote',
+            age: '18'
+          };
+        }
+      },
+      store: { save, restore, debounce: 0 }
+    });
+    onRestore(restoreHandler);
+
+    await delay(150);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(form.value).toStrictEqual(draft);
+    expect(restoreHandler).toHaveBeenCalledTimes(1);
+    // form changes are saved by the custom store
+    expect(save).toHaveBeenCalled();
+    expect(save).toHaveBeenLastCalledWith(draft);
+
+    reset();
+    expect(form.value).toStrictEqual(value);
+  });
+
+  test('should debounce custom draft save by default', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?customDebounce=1', data);
+    const save = vi.fn(() => Promise.resolve());
+    const restore = vi.fn(() => Promise.resolve(undefined));
+    const { form } = useForm(poster, {
+      initialForm: {
+        name: '',
+        age: ''
+      },
+      store: { save, restore }
+    });
+
+    form.value.name = 'Ming';
+    form.value.age = '18';
+    await delay(100);
+    // default debounce is 500ms, no save yet
+    expect(save).not.toHaveBeenCalled();
+
+    await delay(500);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenLastCalledWith({
+      name: 'Ming',
+      age: '18'
+    });
   });
 });

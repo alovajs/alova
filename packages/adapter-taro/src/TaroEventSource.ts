@@ -30,9 +30,9 @@ interface ChunkDecoder {
  * behaves identically across platforms.
  */
 export default class TaroEventSource {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSED = 2;
+  declare static CONNECTING: number;
+  declare static OPEN: number;
+  declare static CLOSED: number;
   url: string;
   readyState: number;
   private _reconnectTime: number | null;
@@ -79,6 +79,25 @@ export default class TaroEventSource {
       ...(this._lastEventId ? { 'Last-Event-ID': this._lastEventId } : {})
     };
 
+    const decoder = this._createDecoder();
+    let buffer = '';
+    const handleChunk = (res: { data: ArrayBuffer }) => {
+      buffer += this._decodeChunk(decoder, res.data);
+      const lines = buffer.split(/\r\n|\r|\n/);
+      // The last line may be incomplete (no trailing newline yet); keep it in
+      // the buffer and only process the complete lines.
+      buffer = lines.pop() || '';
+      if (lines.length > 0) {
+        this._processEventStream(lines);
+      }
+    };
+
+    // H5 的 Taro.request 不提供 onChunkReceived，直接用 fetch 的 ReadableStream 读取流。
+    if (process.env.TARO_ENV === 'h5' && typeof fetch === 'function') {
+      this._connectWithFetch(method, header, body, handleChunk);
+      return;
+    }
+
     const task: any = Taro.request({
       url: this.url,
       method: (method as any) || 'GET',
@@ -106,18 +125,54 @@ export default class TaroEventSource {
     this.readyState = TaroEventSource.OPEN;
     this._dispatchEvent({ type: MessageTypeOpen, data: '' });
 
-    const decoder = this._createDecoder();
-    let buffer = '';
-    task.onChunkReceived((res: { data: ArrayBuffer }) => {
-      buffer += this._decodeChunk(decoder, res.data);
-      const lines = buffer.split(/\r\n|\r|\n/);
-      // The last line may be incomplete (no trailing newline yet); keep it in
-      // the buffer and only process the complete lines.
-      buffer = lines.pop() || '';
-      if (lines.length > 0) {
-        this._processEventStream(lines);
-      }
-    });
+    if (typeof task.onChunkReceived === 'function') {
+      task.onChunkReceived(handleChunk);
+    }
+  }
+
+  private _connectWithFetch(
+    method: string,
+    header: Record<string, any>,
+    body: any,
+    handleChunk: (res: { data: ArrayBuffer }) => void
+  ) {
+    const controller = new AbortController();
+    this._task = { abort: () => controller.abort() };
+    this._isOpen = trueValue;
+    this.readyState = TaroEventSource.OPEN;
+    this._dispatchEvent({ type: MessageTypeOpen, data: '' });
+
+    fetch(this.url, {
+      method: method || 'GET',
+      headers: header as any,
+      body: method === 'GET' || method === 'HEAD' ? undefined : body,
+      signal: controller.signal
+    })
+      .then(async response => {
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            handleChunk({
+              data: value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer
+            });
+          }
+        } else {
+          const text = await response.text();
+          handleChunk({ data: new TextEncoder().encode(text).buffer as ArrayBuffer });
+        }
+        if (this._isOpen && !this._isClosed) {
+          this._dispatchEvent({ type: MessageTypeClose, data: '' });
+        }
+      })
+      .catch((err: any) => {
+        if (err?.name === 'AbortError' || (err?.message && /abort/i.test(err.message))) {
+          return;
+        }
+        this._onError(err instanceof Error ? err : newInstance(Error, String(err?.message || err)));
+      });
   }
 
   private _createDecoder(): ChunkDecoder {
@@ -305,3 +360,7 @@ export default class TaroEventSource {
     }
   }
 }
+
+TaroEventSource.CONNECTING = 0;
+TaroEventSource.OPEN = 1;
+TaroEventSource.CLOSED = 2;

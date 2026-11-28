@@ -57,25 +57,31 @@ function useUploader<AG extends AlovaGenerics = AlovaGenerics, M extends Mode = 
   const fileList = create([] as AlovaFileItem[], 'fileList');
   const file = computed(() => fileList.v[0] as AlovaFileItem | undefined, [fileList], 'file');
   const uploading = create(false, 'uploading');
+  // Files involved in the current upload call, kept after completion so the
+  // overall progress keeps showing the result of the latest batch.
+  const uploadingFiles = ref<AlovaFileItem[]>([]);
   const successCount = create(0, 'successCount');
   const failCount = create(0, 'failCount');
   const totalProgress = computed(
-    () => ({
-      ...fileList.v.reduce(
-        (progress, { progress: itemProgress, status }) => {
-          if (status !== 0) {
+    () => {
+      // Computed in Vue/Solid only tracks values read by the getter, so read `uploading`
+      // here to refresh the current batch held in the plain ref on every upload call.
+      uploading.v;
+      return {
+        ...filterItem(uploadingFiles.current, fileItem => includes(fileList.v, fileItem)).reduce(
+          (progress, { progress: itemProgress }) => {
             progress.total += itemProgress.total;
             progress.uploaded += itemProgress.uploaded;
+            return progress;
+          },
+          {
+            uploaded: 0,
+            total: 0
           }
-          return progress;
-        },
-        {
-          uploaded: 0,
-          total: 0
-        }
-      )
-    }),
-    [fileList],
+        )
+      };
+    },
+    [fileList, uploading],
     'progress'
   );
   const error = computed(() => fileList.v.find(item => item.error)?.error, [fileList], 'error');
@@ -251,6 +257,8 @@ function useUploader<AG extends AlovaGenerics = AlovaGenerics, M extends Mode = 
       forEach(filesToUpload, file => {
         file.progress.uploaded = totalProgress.loaded * (file.progress.total / totalProgress.total);
       });
+      // trigger reactivity in react/solid/taro
+      fileList.v = [...fileList.v];
     });
     forEach(filesToUpload, ({ file }) => pushMethod(file, uploadingMethod));
 
@@ -286,13 +294,14 @@ function useUploader<AG extends AlovaGenerics = AlovaGenerics, M extends Mode = 
         : UploadingFileData[]);
 
       uploadingMethod.onUpload(({ loaded, total }) => {
-        forEach(filesToUpload, file => {
-          // The upload progress reported by the request adapter (e.g. XHR) is measured in
-          // serialized request-body bytes, which differs from the actual file size stored in
-          // `file.progress.total`. Scale it back to file-size units so it stays consistent with
-          // batch mode and never exceeds `total`.
-          file.progress.uploaded = total > 0 ? loaded * (file.progress.total / total) : loaded;
-        });
+        // The upload progress reported by the request adapter (e.g. XHR) is measured in
+        // serialized request-body bytes, which differs from the actual file size stored in
+        // `file.progress.total`. Scale it back to file-size units so it stays consistent with
+        // batch mode and never exceeds `total`. In each mode every file has its own request,
+        // so only the file of the current request may be updated here.
+        file.progress.uploaded = total > 0 ? loaded * (file.progress.total / total) : loaded;
+        // trigger reactivity in react/solid/taro
+        fileList.v = [...fileList.v];
       });
 
       pushMethod(file.file, uploadingMethod);
@@ -326,6 +335,7 @@ function useUploader<AG extends AlovaGenerics = AlovaGenerics, M extends Mode = 
 
   const upload = async (...positions: Array<AlovaFileItem | number>) => {
     const filesToUpload = getTargetFiles(positions);
+    uploadingFiles.current = filesToUpload;
     forEach(filesToUpload, file => {
       file.status = 1;
     });

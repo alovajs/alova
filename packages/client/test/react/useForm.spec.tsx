@@ -320,4 +320,115 @@ describe('react => useForm', () => {
     fireEvent.click(screen.getByRole('btnReset'));
     expect(screen.getByRole('form')).toHaveTextContent(JSON.stringify(initialForm));
   });
+
+  test('should load initial form data asynchronously and show status', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?reactLoad=1', data);
+    const loadedForm = {
+      name: 'Ming',
+      age: '18'
+    };
+
+    function Page() {
+      const { form, status } = useForm(poster, {
+        initialForm: () =>
+          new Promise<typeof loadedForm>(resolve => {
+            setTimeout(() => resolve(loadedForm), 100);
+          })
+      });
+      return (
+        <div>
+          <span role="status">{status || 'none'}</span>
+          <span role="form">{JSON.stringify(form)}</span>
+        </div>
+      );
+    }
+    render((<Page />) as ReactElement<any, any>);
+    // the initial form data starts loading in mounted effect, form defaults to {}
+    expect(screen.getByRole('status')).toHaveTextContent('loading');
+    expect(screen.getByRole('form')).toHaveTextContent('{}');
+
+    await waitFor(() => {
+      expect(screen.getByRole('form')).toHaveTextContent(JSON.stringify(loadedForm));
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('none');
+  });
+
+  test('should set status to submitting when form is submitting', async () => {
+    // use a slow request adapter to observe the in-flight status
+    const slowAlovaInst = createAlova({
+      baseURL: 'http://localhost:8080',
+      statesHook: ReactHook,
+      requestAdapter: () => ({
+        response: () =>
+          new Promise<any>(resolve => {
+            setTimeout(() => resolve({ code: 200, data: 'ok' }), 100);
+          }),
+        headers: () => Promise.resolve({}),
+        abort: () => {}
+      }),
+      cacheLogger: false
+    });
+    const poster = (data: any) => slowAlovaInst.Post('/saveData?reactSubmit=1', data);
+
+    function Page() {
+      const { status, send } = useForm(poster, {
+        initialForm: {
+          name: '',
+          age: ''
+        }
+      });
+      return (
+        <div>
+          <span role="status">{status || 'none'}</span>
+          <button
+            role="btnSend"
+            onClick={() => send()}>
+            send
+          </button>
+        </div>
+      );
+    }
+    render((<Page />) as ReactElement<any, any>);
+    expect(screen.getByRole('status')).toHaveTextContent('none');
+
+    fireEvent.click(screen.getByRole('btnSend'));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('submitting');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('none');
+    });
+  });
+
+  test('should load form data from the method returned by initialForm and reset to empty object', async () => {
+    const poster = (data: any) => alovaInst.Post('/saveData?reactMethodInitial=1', data);
+
+    function Page() {
+      const { form, reset } = useForm(poster, {
+        // Method extends Promise, its response will be used as form data
+        initialForm: () => alovaInst.Post('/detail2', { name: 'Ming' })
+      });
+      return (
+        <div>
+          <span role="form">{JSON.stringify(form)}</span>
+          <button
+            role="btnReset"
+            onClick={() => reset()}>
+            reset
+          </button>
+        </div>
+      );
+    }
+    render((<Page />) as ReactElement<any, any>);
+    expect(screen.getByRole('form')).toHaveTextContent('{}');
+
+    await waitFor(() => {
+      expect(screen.getByRole('form')).toHaveTextContent(JSON.stringify({ id: 10, name: 'Ming' }));
+    });
+
+    fireEvent.click(screen.getByRole('btnReset'));
+    // same as `{ handle }`: the default static initial form data is `{}`
+    expect(screen.getByRole('form')).toHaveTextContent('{}');
+  });
 });

@@ -329,12 +329,76 @@ describe('vue => useUploader', () => {
 
     await appendFiles({ file: file1 });
     await upload();
-    expect(progress.value.uploaded).toBe(34);
-    expect(progress.value.total).toBe(34);
+    expect(progress.value.uploaded).toBe(17);
+    expect(progress.value.total).toBe(17);
     expect(successCount.value).toBe(2);
     expect(failCount.value).toBe(0);
     expect(fileList.value[1].progress.uploaded).toBe(17);
     expect(fileList.value[1].progress.total).toBe(17);
+  });
+
+  test('should aggregate progress only for the current upload call', async () => {
+    const file1 = mockFile('test1.txt');
+    const file2 = new File(['another test content'], 'test2.txt', { type: 'text/plain' });
+    const resolveUploads: Array<() => void> = [];
+    const { progress, upload, appendFiles } = useUploader(
+      () =>
+        ({
+          onUpload: () => () => {},
+          then: (onFulfilled: (response: any) => any) =>
+            new Promise(resolve => {
+              resolveUploads.push(() => resolve({}));
+            }).then(onFulfilled),
+          abort: () => Promise.resolve()
+        }) as any,
+      { mode: 'each' }
+    );
+
+    await appendFiles([{ file: file1 }, { file: file2 }]);
+    const firstUpload = upload(0);
+    expect(progress.value).toStrictEqual({ uploaded: 0, total: file1.size });
+    resolveUploads[0]();
+    await firstUpload;
+    expect(progress.value).toStrictEqual({ uploaded: file1.size, total: file1.size });
+
+    const secondUpload = upload(1);
+    expect(progress.value).toStrictEqual({ uploaded: 0, total: file2.size });
+    resolveUploads[1]();
+    await secondUpload;
+    expect(progress.value).toStrictEqual({ uploaded: file2.size, total: file2.size });
+  });
+
+  test('should track each file progress independently in each mode', async () => {
+    const file1 = mockFile('test1.txt');
+    const file2 = new File(['a longer mock file content'], 'test2.txt', { type: 'text/plain' });
+    const uploadHandlers: Array<(progress: { loaded: number; total: number }) => void> = [];
+    const { progress, upload, appendFiles, fileList } = useUploader(
+      () =>
+        ({
+          onUpload: (handler: (progress: { loaded: number; total: number }) => void) => {
+            uploadHandlers.push(handler);
+            return () => {};
+          },
+          then: (onFulfilled: (response: any) => any) => Promise.resolve({}).then(onFulfilled),
+          abort: () => Promise.resolve()
+        }) as any,
+      { mode: 'each' }
+    );
+
+    await appendFiles([{ file: file1 }, { file: file2 }]);
+    const uploadPromise = upload();
+
+    uploadHandlers[0]({ loaded: 10, total: 100 });
+    expect(fileList.value[0].progress.uploaded).toBe(file1.size * 0.1);
+    expect(fileList.value[1].progress.uploaded).toBe(0);
+
+    uploadHandlers[1]({ loaded: 50, total: 100 });
+    expect(fileList.value[0].progress.uploaded).toBe(file1.size * 0.1);
+    expect(fileList.value[1].progress.uploaded).toBe(file2.size * 0.5);
+    expect(progress.value.uploaded).toBeCloseTo(file1.size * 0.1 + file2.size * 0.5);
+    expect(progress.value.total).toBe(file1.size + file2.size);
+
+    await uploadPromise;
   });
 
   test('should upload with specific index', async () => {

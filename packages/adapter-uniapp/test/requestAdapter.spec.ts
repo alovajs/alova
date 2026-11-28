@@ -298,6 +298,9 @@ describe('request adapter', () => {
     abort();
 
     await untilCbCalled(onError);
+    // Progress callbacks are throttled by default (300ms), so wait for the tail frame
+    // of the current throttle window before checking the last received progress.
+    await delay(300);
     expect(loading.value).toBeFalsy();
     expect(data.value).toBeUndefined();
     expect(uploading.value).toEqual({ total: 200, loaded: 60 });
@@ -350,6 +353,8 @@ describe('request adapter', () => {
     abort();
 
     await untilCbCalled(onError);
+    // Wait for the throttled progress tail frame (see the upload abort case above).
+    await delay(300);
     expect(loading.value).toBeFalsy();
     expect(data.value).toBeUndefined();
     expect(downloading.value).toEqual({ total: 200, loaded: 60 });

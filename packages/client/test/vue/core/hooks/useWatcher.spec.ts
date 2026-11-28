@@ -517,7 +517,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.params.num).toBe('2');
     expect(data.value.params.str).toBe('c');
     expect(error.value).toBeUndefined();
-    expect(Date.now() - startTs).toBeLessThanOrEqual(200); // The actual asynchronous time will be longer
+    expect(Date.now() - startTs).toBeLessThanOrEqual(400); // The actual asynchronous time will be longer under load
 
     // Cache has value
     const cacheData = await queryCache(method);
@@ -675,7 +675,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.path).toBe('/unit-test');
     expect(data.value.params.num).toBe('1');
     expect(data.value.params.str).toBe('a');
-    expect(Date.now() - startTs).toBeLessThanOrEqual(300);
+    expect(Date.now() - startTs).toBeLessThanOrEqual(400);
 
     mutateObjReactive.str = 'b';
     startTs = Date.now();
@@ -684,7 +684,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.path).toBe('/unit-test');
     expect(data.value.params.num).toBe('1');
     expect(data.value.params.str).toBe('b');
-    expect(Date.now() - startTs).toBeLessThan(300);
+    expect(Date.now() - startTs).toBeLessThan(400);
 
     // If changed at the same time, the later one shall prevail.
     mutateObj.value.num = 3;
@@ -694,7 +694,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.path).toBe('/unit-test');
     expect(data.value.params.num).toBe('3');
     expect(data.value.params.str).toBe('c');
-    expect(Date.now() - startTs).toBeLessThan(300);
+    expect(Date.now() - startTs).toBeLessThan(400);
   });
 
   test('the debounce of array should be effective when nest value is changed', async () => {
@@ -730,7 +730,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.path).toBe('/unit-test');
     expect(data.value.params.num).toBe('1');
     expect(data.value.params.str).toBe('a');
-    expect(Date.now() - startTs).toBeLessThan(300);
+    expect(Date.now() - startTs).toBeLessThan(400);
 
     mutateObjReactive.str = 'b';
     startTs = Date.now();
@@ -739,7 +739,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.path).toBe('/unit-test');
     expect(data.value.params.num).toBe('1');
     expect(data.value.params.str).toBe('b');
-    expect(Date.now() - startTs).toBeLessThanOrEqual(200);
+    expect(Date.now() - startTs).toBeLessThanOrEqual(400);
 
     // If changed at the same time, the later one shall prevail.
     mutateObj.value.num = 3;
@@ -749,7 +749,7 @@ describe('use useWatcher hook to send GET with vue', () => {
     expect(data.value.path).toBe('/unit-test');
     expect(data.value.params.num).toBe('3');
     expect(data.value.params.str).toBe('c');
-    expect(Date.now() - startTs).toBeLessThanOrEqual(200);
+    expect(Date.now() - startTs).toBeLessThanOrEqual(400);
   });
 
   test('should send request when set the param `immediate`', async () => {

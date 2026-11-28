@@ -4,11 +4,13 @@ import createSerializerPerformer from '@/util/serializer';
 import {
   $self,
   createEventManager,
+  debounce,
   falseValue,
   getContext,
   getMethodInternalKey,
   instanceOf,
   isArray,
+  isFn,
   isPlainObject,
   noop,
   sloughConfig,
@@ -17,7 +19,24 @@ import {
   walkObject
 } from '@alova/shared';
 import { AlovaGenerics, AlovaGlobalCacheAdapter, Method, promiseStatesHook } from 'alova';
-import { FormExposure, FormHookConfig, FormHookHandler, RestoreHandler, StoreDetailConfig } from '~/typings/clienthook';
+import {
+  DraftStoreConfig,
+  FormExposure,
+  FormHookConfig,
+  FormHookHandler,
+  FormInitialConfig,
+  FormInitialHandler,
+  FormStatus,
+  RestoreHandler,
+  StoreDetailConfig
+} from '~/typings/clienthook';
+
+/** values of the exposed `status` state */
+enum FormStatusValue {
+  Idle = '',
+  Loading = 'loading',
+  Submitting = 'submitting'
+}
 
 const RestoreEventKey = Symbol('FormRestore');
 const getStoragedKey = <AG extends AlovaGenerics>(targetKey: Method<AG> | ID) =>
@@ -42,8 +61,6 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
   handler: FormHookHandler<AG, FormData, Args>,
   config: FormHookConfig<AG, FormData, Args> = {}
 ): FormExposure<AG, FormData, Args> => {
-  // If the id in config also has a corresponding shared state, it will also be returned.
-  // The reason for continuing the execution is to be compatible with the problem that the number of hook executions in react cannot be changed, otherwise it will throw "Rendered fewer hooks than expected. This may be caused by an accidental early return statement."
   const { id: originalId } = config;
   const sharedState = originalId ? sharedStates[originalId] : undefinedValue;
   const {
@@ -51,9 +68,11 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
     initialForm,
     store,
     resetAfterSubmiting,
+    resetAfterSubmit,
     immediate = falseValue,
     middleware
   } = sharedState?.config || config;
+  const shouldResetAfterSubmit = resetAfterSubmit ?? resetAfterSubmiting;
   let { memorize } = promiseStatesHook();
   memorize ??= $self;
   const {
@@ -66,21 +85,43 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
     exposeProvider,
     __referingObj: referingObject
   } = statesHookHelper(promiseStatesHook());
-  const isStoreObject = isPlainObject(store);
-  const enableStore = isStoreObject ? (store as StoreDetailConfig).enable : store;
-  const form = create(cloneFormData(sharedState?.form || initialForm), 'form');
+
+  // `store` with `save`/`restore` means the draft is fully controlled by user.
+  const customStore =
+    isPlainObject(store) &&
+    isFn((store as DraftStoreConfig<FormData>).save) &&
+    isFn((store as DraftStoreConfig<FormData>).restore)
+      ? (store as DraftStoreConfig<FormData>)
+      : undefinedValue;
+  const isStoreObject = isPlainObject(store) && !customStore;
+  const enableStore = customStore ? trueValue : isStoreObject ? (store as StoreDetailConfig).enable : store;
+  const saveDraft = ref(customStore ? debounce(customStore.save.bind(customStore), customStore.debounce ?? 500) : noop);
+
+  // 1. `initialForm` as function: form data is loaded by it.
+  // 2. `initialForm` as `{ value, handle }`: `value` is set first, then `handle` result overwrites it.
+  // 3. `initialForm` as form data object: it's the static initial form data.
+  const initialFormConfig =
+    isPlainObject(initialForm) && isFn((initialForm as FormInitialConfig<FormData>).handle)
+      ? (initialForm as FormInitialConfig<FormData>)
+      : undefinedValue;
+  const initialFormLoader = isFn(initialForm)
+    ? (initialForm as FormInitialHandler<FormData>)
+    : initialFormConfig?.handle;
+  const staticInitialForm = initialFormLoader
+    ? ((initialFormConfig?.value ?? {}) as FormData)
+    : (initialForm as FormData | undefined);
+
+  const form = create(cloneFormData(sharedState?.form ?? staticInitialForm), 'form');
+  const status = create<FormStatus, 'status'>(FormStatusValue.Idle, 'status');
   const methodHandler = handler;
   const eventManager = createEventManager<{
     [RestoreEventKey]: void;
   }>();
 
-  // Use computed properties to avoid calling methodHandler every time this use hook is executed.
+  // Only get the method instance once to keep the storage key stable across renders in react.
   const initialMethod = ref(undefinedValue as Method | undefined);
   let storageContext = sharedState?.l2Cache;
-  if (enableStore && !sharedState?.l2Cache) {
-    // Only get the method instance once to keep the storage key stable across renders in react.
-    // In react, useForm is called on every render, if initialMethod is regenerated each time,
-    // the storage key will change with the form data, causing the saved data to be unreadable on restore.
+  if (enableStore && !customStore && !sharedState?.l2Cache) {
     if (!initialMethod.current) {
       initialMethod.current = sloughConfig(methodHandler, [form.v]);
     }
@@ -91,9 +132,6 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
   const serializerPerformer = ref(
     createSerializerPerformer(isStoreObject ? (store as StoreDetailConfig).serializers : undefinedValue)
   );
-
-  // Only when there is an id, it is saved to sharedStates.
-  // In react, because a new form will be generated after updating the form, it needs to be resaved every time it is called.
   if (id && !sharedStates[id]) {
     sharedStates[id] = {
       form: form.v,
@@ -105,7 +143,6 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
   const originalHookProvider = useRequest((...args: Args) => methodHandler(form.v as FormData, ...args), {
     ...config,
     __referingObj: referingObject,
-
     // Middleware function, also supports subscriber middleware
     middleware: middleware
       ? (ctx, next) =>
@@ -118,19 +155,20 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
             next
           )
       : undefinedValue,
-
-    // 1. When persistence is required, it will be triggered after data recovery
-    // 2. When there is a shared state, it means that it has been initialized before (regardless of whether there is an immediate request), and subsequent requests will no longer be automatically initiated. This is to be compatible with the issue of repeated requests when multiple forms initiate requests immediately.
-    immediate: enableStore || sharedState ? falseValue : immediate
+    // When there is a shared state, it has been initialized before, so no automatic request again.
+    // When the initial form data needs to be loaded, the request is sent after it is loaded.
+    immediate: enableStore || sharedState || initialFormLoader ? falseValue : immediate
   });
 
   /**
    * Reset form data
    */
   const reset = () => {
-    reseting.current = trueValue;
-    const clonedFormData = cloneFormData(initialForm);
-    clonedFormData && (form.v = clonedFormData);
+    const clonedFormData = cloneFormData(staticInitialForm);
+    if (form.v !== clonedFormData) {
+      reseting.current = trueValue;
+    }
+    form.v = clonedFormData;
     enableStore && storageContext?.remove(storagedKey);
   };
 
@@ -148,7 +186,7 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
   const hookProvider = exposeProvider({
     // The first parameter is fixed to form data
     ...originalHookProvider,
-    ...objectify([form]),
+    ...objectify([form, status]),
     updateForm,
     reset,
 
@@ -160,6 +198,18 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
 
   const sharedOffHandler = ref(noop);
   const { send, onSuccess } = hookProvider;
+
+  // Keep `status` in sync with the request loading state.
+  const loadingState = hookProvider.__proxyState('loading');
+  loadingState.v && (status.v = FormStatusValue.Submitting);
+  watch([loadingState], () => {
+    status.v = loadingState.v
+      ? FormStatusValue.Submitting
+      : status.v === FormStatusValue.Submitting
+        ? FormStatusValue.Idle
+        : status.v;
+  });
+
   onMounted(() => {
     if (id) {
       // sync form data from other compoent when previous form component is keep-alive.
@@ -168,20 +218,37 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
       });
     }
 
-    // Update data when persistence is required
-    if (enableStore && storageContext && !sharedState) {
-      // Get storage and update data
-      // It needs to be called in onMounted, otherwise it will cause it to be called repeatedly in react.
-      const storagedForm = serializerPerformer.current.deserialize(storageContext.get(storagedKey));
-
-      // When there is draft data, the data is restored asynchronously, otherwise the on restore event cannot be bound normally.
-      if (storagedForm) {
-        form.v = storagedForm;
-        // Trigger persistent data recovery event
-        eventManager.emit(RestoreEventKey, undefinedValue);
+    // don't return a promise to onMounted(react's useEffect doesn't allow it).
+    (async () => {
+      if (initialFormLoader && !sharedState) {
+        status.v = FormStatusValue.Loading;
+        try {
+          // await both sync and async loader
+          const loadedForm = await initialFormLoader();
+          // don't persist the loaded data as draft, otherwise it will overwrite the stored draft before restore.
+          reseting.current = trueValue;
+          form.v = loadedForm;
+        } finally {
+          status.v === FormStatusValue.Loading && (status.v = FormStatusValue.Idle);
+        }
       }
-      immediate && send(...([] as unknown as [...Args, any[]]));
-    }
+
+      if (enableStore && !sharedState) {
+        // draft data is restored after the handle data so that it wins.
+        const storagedForm = customStore
+          ? await customStore.restore()
+          : storageContext
+            ? serializerPerformer.current.deserialize(storageContext.get(storagedKey))
+            : undefinedValue;
+        if (storagedForm) {
+          form.v = { ...(form.v as any), ...storagedForm } as FormData;
+          eventManager.emit(RestoreEventKey, undefinedValue);
+        }
+      }
+
+      // Send request immediately after the initial form data and draft data are applied.
+      immediate && !sharedState && (enableStore || initialFormLoader) && send(...([] as unknown as [...Args, any[]]));
+    })();
   });
 
   // Monitor changes and store them synchronously. If it is triggered by reset, no further serialization is required.
@@ -197,14 +264,18 @@ export default <AG extends AlovaGenerics, FormData extends Record<string | symbo
       reseting.current = falseValue;
       return;
     }
-    storageContext?.set(storagedKey, serializerPerformer.current.serialize(form.v));
+    if (customStore) {
+      saveDraft.current(form.v);
+    } else {
+      storageContext?.set(storagedKey, serializerPerformer.current.serialize(form.v));
+    }
   });
   onUnmounted(() => {
     sharedOffHandler.current();
   });
   // If data needs to be cleared after submission, call reset
   onSuccess(() => {
-    resetAfterSubmiting && reset();
+    shouldResetAfterSubmit && reset();
   });
 
   return hookProvider;

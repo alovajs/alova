@@ -1,5 +1,5 @@
 import { AlovaCompleteEvent, AlovaErrorEvent, AlovaEventBase, AlovaSuccessEvent } from '@/event';
-import { EnumHookType, throttle } from '@/util/helper';
+import { EnumHookType } from '@/util/helper';
 import {
   falseValue,
   forEach,
@@ -12,6 +12,7 @@ import {
   promiseResolve,
   promiseThen,
   sloughConfig,
+  throttle,
   trueValue,
   undefinedValue
 } from '@alova/shared';

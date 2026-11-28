@@ -1,4 +1,4 @@
-import { throttle } from '@/util/helper';
+import { throttle } from '@alova/shared';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 

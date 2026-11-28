@@ -32,9 +32,9 @@ interface ChunkDecoder {
  * `useSSE` behaves identically across platforms.
  */
 export default class UniappEventSource {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSED = 2;
+  declare static CONNECTING: number;
+  declare static OPEN: number;
+  declare static CLOSED: number;
   url: string;
   readyState: number;
   private _reconnectTime: number | null;
@@ -307,3 +307,7 @@ export default class UniappEventSource {
     }
   }
 }
+
+UniappEventSource.CONNECTING = 0;
+UniappEventSource.OPEN = 1;
+UniappEventSource.CLOSED = 2;

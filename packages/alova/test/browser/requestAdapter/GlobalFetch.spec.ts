@@ -124,7 +124,7 @@ describe('request adapter GlobalFetch', () => {
     await method;
     expect(consoleError).toHaveBeenCalledTimes(1);
     expect(consoleError).toHaveBeenCalledWith(
-      "fetch API does'nt support uploading progress. please consider to change `@alova/adapter-xhr` or `@alova/adapter-axios`"
+      "fetch API doesn't support uploading progress. please consider to change `@alova/adapter-xhr` or `@alova/adapter-axios`"
     );
     consoleError.mockRestore();
   });

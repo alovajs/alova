@@ -1,5 +1,5 @@
-import { useAutoRequest, useSSE, useUploader } from 'alova/client';
 import { createAssert, isFn, isObject, isString } from '@alova/shared';
+import { useAutoRequest, useSSE, useUploader } from 'alova/client';
 import UniappEventSource from './UniappEventSource';
 
 type SelectFileOptions = Parameters<typeof useUploader.selectFile>[0];
@@ -9,17 +9,62 @@ const uniApis = uni as unknown as Record<string, UniFileApi>;
 const assert: ReturnType<typeof createAssert> = createAssert('adapter-uniapp');
 
 /**
- * Normalizes the response of uni file-selection APIs into a unified AlovaRawFile list.
- * Different APIs return different fields: chooseImage/chooseMedia return `tempFiles`,
- * while chooseImage also returns `tempFilePaths`.
+ * File-selection APIs return incompatible shapes:
+ * - chooseImage: `tempFilePaths[]` and `tempFiles[{ path }]`
+ * - chooseVideo: a single `tempFilePath` with metadata on the response
+ * - chooseMedia: `tempFiles[{ tempFilePath, fileType }]`
+ * Normalize all of them into file objects with a `path` field for the converter below.
  */
-const normalizeTempFiles = (res: any) => {
-  const rawFiles = res.tempFiles || (res.tempFilePaths || []).map((path: string) => ({ path }));
-  return (rawFiles || []).map((file: any) => ({
-    file,
-    name: file.name || (file.path || '').split('/').pop() || 'file',
-    mimeType: file.type
-  }));
+const fileMimeTypes: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v'
+};
+const getFileName = (path: string) => path.split('?')[0].split('/').pop() || 'file';
+const getMimeType = (file: any, path: string) => {
+  if (file.type) {
+    return file.type;
+  }
+  const ext = (getFileName(path).split('.').pop() || '').toLowerCase();
+  return fileMimeTypes[ext] || (file.fileType ? `${file.fileType}/*` : undefined);
+};
+const normalizeTempFiles = (res: any = {}) => {
+  let rawFiles: any[] = [];
+  if (res.tempFiles?.length) {
+    rawFiles = res.tempFiles;
+  } else if (res.tempFilePaths?.length) {
+    rawFiles = res.tempFilePaths.map((path: string) => ({ path }));
+  } else if (res.tempFilePath) {
+    rawFiles = [
+      {
+        path: res.tempFilePath,
+        tempFilePath: res.tempFilePath,
+        fileType: 'video',
+        size: res.size,
+        duration: res.duration,
+        width: res.width,
+        height: res.height,
+        thumbTempFilePath: res.thumbTempFilePath
+      }
+    ];
+  }
+  return rawFiles.map((file: any) => {
+    const path = file.path || file.tempFilePath || '';
+    if (!file.path && path) {
+      file.path = path;
+    }
+    return {
+      file,
+      name: file.name || getFileName(path),
+      mimeType: getMimeType(file, path)
+    };
+  });
 };
 
 /**
@@ -41,8 +86,21 @@ const uniappSelectFile = async ({ method = 'chooseImage', config }: SelectFileOp
  */
 const uniappFileConverter = {
   name: 'uniapp-file',
-  is: (rawFile: any) => isObject(rawFile?.file) && isString(rawFile.file.path),
-  convert: (rawFile: any) => rawFile.file
+  is: (rawFile: any) => isObject(rawFile?.file) && isString(rawFile.file.path || rawFile.file.tempFilePath),
+  convert: (rawFile: any) => {
+    const file = rawFile.file;
+    if (!file.path && file.tempFilePath) {
+      file.path = file.tempFilePath;
+    }
+    // useUploader builds filesData with `file.name` (i.e. convertedFile.name), but the
+    // temp files returned by the uniapp selection APIs usually only have path/size and
+    // carry the name on rawFile. Copy it onto the file so handlers in batch/each mode
+    // don't receive name=undefined.
+    if (!file.name && rawFile.name) {
+      file.name = rawFile.name;
+    }
+    return file;
+  }
 };
 
 /**

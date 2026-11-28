@@ -1,7 +1,7 @@
 import useUploader from '@/hooks/uploader/useUploader';
 import ReactHook from '@/statesHook/react';
 import { xhrRequestAdapter } from '@alova/adapter-xhr';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createAlova } from 'alova';
 import { useState } from 'react';
 import { Result } from 'root/testUtils';
@@ -266,6 +266,67 @@ describe('react => useUploader', () => {
       expect(screen.getByTestId('status')).toHaveTextContent(JSON.stringify([2]));
       expect(screen.getByTestId('src')).toHaveTextContent(JSON.stringify(['https://example.com/uploads/test1.txt']));
       expect(screen.getByTestId('progress')).toHaveTextContent(JSON.stringify([{ uploaded: 17, total: 17 }]));
+    });
+  });
+
+  test('should refresh each file progress during upload', async () => {
+    const file1 = mockFile('test1.txt');
+    const file2 = new File(['a longer mock file content'], 'test2.txt', { type: 'text/plain' });
+    const uploadHandlers: Array<(progress: { loaded: number; total: number }) => void> = [];
+    const resolveUploads: Array<() => void> = [];
+    let appendFiles!: (...args: any[]) => Promise<number>;
+    let doUpload!: () => Promise<any>;
+    let uploadPromise!: Promise<any>;
+
+    const TestComponent = () => {
+      const uploader = useUploader(
+        () =>
+          ({
+            onUpload: (handler: (progress: { loaded: number; total: number }) => void) => {
+              uploadHandlers.push(handler);
+              return () => {};
+            },
+            then: (onFulfilled: (response: any) => any) =>
+              new Promise(resolve => {
+                resolveUploads.push(() => resolve({}));
+              }).then(onFulfilled),
+            abort: () => Promise.resolve()
+          }) as any,
+        { mode: 'each' }
+      );
+      appendFiles = uploader.appendFiles as any;
+      doUpload = uploader.upload as any;
+      return (
+        <div>
+          <div data-testid="file-progress">{JSON.stringify(uploader.fileList.map(file => file.progress.uploaded))}</div>
+          <div data-testid="total-progress">{JSON.stringify(uploader.progress)}</div>
+        </div>
+      );
+    };
+
+    render(<TestComponent />);
+    await act(async () => {
+      await appendFiles([{ file: file1 }, { file: file2 }]);
+      uploadPromise = doUpload();
+    });
+    expect(uploadHandlers).toHaveLength(2);
+
+    await act(async () => {
+      uploadHandlers[0]({ loaded: 10, total: 100 });
+    });
+    expect(screen.getByTestId('file-progress')).toHaveTextContent(JSON.stringify([file1.size * 0.1, 0]));
+
+    await act(async () => {
+      uploadHandlers[1]({ loaded: 50, total: 100 });
+    });
+    expect(screen.getByTestId('file-progress')).toHaveTextContent(JSON.stringify([file1.size * 0.1, file2.size * 0.5]));
+    expect(screen.getByTestId('total-progress')).toHaveTextContent(
+      JSON.stringify({ uploaded: file1.size * 0.1 + file2.size * 0.5, total: file1.size + file2.size })
+    );
+
+    await act(async () => {
+      resolveUploads.forEach(resolve => resolve());
+      await uploadPromise;
     });
   });
 
