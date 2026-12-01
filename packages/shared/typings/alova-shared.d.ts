@@ -169,7 +169,7 @@ interface MethodRequestConfig {
    * Set to `0` to disable the throttling.
    * @default 300
    */
-  throttle?: number;
+  progressThrottle?: number;
 }
 //#endregion
 //#region src/function.d.ts

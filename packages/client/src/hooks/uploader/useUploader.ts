@@ -338,7 +338,10 @@ function useUploader<AG extends AlovaGenerics = AlovaGenerics, M extends Mode = 
     uploadingFiles.current = filesToUpload;
     forEach(filesToUpload, file => {
       file.status = 1;
+      file.error = undefinedValue;
     });
+    // `error` is a computed depending on fileList, so refresh the array to make React recompute it.
+    fileList.v = [...fileList.v];
 
     const filesData: UploadingFileData[] = mapItem(filesToUpload, ({ file }) => ({
       file,

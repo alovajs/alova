@@ -330,6 +330,64 @@ describe('react => useUploader', () => {
     });
   });
 
+  test('should clear previous error when upload starts again', async () => {
+    const file1 = mockFile('test1.txt');
+    const rejectUploads: Array<() => void> = [];
+    let uploadCount = 0;
+    let appendFiles!: (...args: any[]) => Promise<number>;
+    let doUpload!: () => Promise<any>;
+
+    const TestComponent = () => {
+      const uploader = useUploader(() => {
+        const shouldFail = uploadCount++ === 0;
+        return {
+          onUpload: () => () => {},
+          then: (onFulfilled: (response: any) => any, onRejected: (error: any) => any) =>
+            new Promise((resolve, reject) => {
+              if (shouldFail) {
+                rejectUploads.push(() => reject(new Error('upload failed')));
+              } else {
+                resolve({});
+              }
+            }).then(onFulfilled, onRejected),
+          abort: () => Promise.resolve()
+        } as any;
+      });
+      appendFiles = uploader.appendFiles as any;
+      doUpload = uploader.upload as any;
+      return (
+        <div>
+          <div data-testid="uploader-error">{uploader.error ? (uploader.error as Error).message : 'none'}</div>
+          <div data-testid="file-error">
+            {uploader.fileList[0]?.error ? (uploader.fileList[0].error as Error).message : 'none'}
+          </div>
+        </div>
+      );
+    };
+
+    render(<TestComponent />);
+    await act(async () => {
+      await appendFiles({ file: file1 });
+    });
+
+    let firstUpload!: Promise<any>;
+    await act(async () => {
+      firstUpload = doUpload();
+    });
+    await act(async () => {
+      rejectUploads[0]();
+      await firstUpload;
+    });
+    expect(screen.getByTestId('uploader-error')).toHaveTextContent('upload failed');
+    expect(screen.getByTestId('file-error')).toHaveTextContent('upload failed');
+
+    await act(async () => {
+      doUpload();
+    });
+    expect(screen.getByTestId('uploader-error')).toHaveTextContent('none');
+    expect(screen.getByTestId('file-error')).toHaveTextContent('none');
+  });
+
   test('should remove specific files', async () => {
     const file1 = mockFile('test1.txt');
     const file2 = mockFile('test2.txt');

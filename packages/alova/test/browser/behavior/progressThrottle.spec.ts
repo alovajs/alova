@@ -92,7 +92,7 @@ describe('upload and download progress throttling', () => {
     const { alovaInst, handlers, ready } = createProgressEnv();
     const Get = alovaInst.Get('/unit-test-download', {
       transform: () => 'downloaded',
-      throttle: 0
+      progressThrottle: 0
     });
     const progressFn = vi.fn();
     Get.onDownload(progressFn);
@@ -112,7 +112,7 @@ describe('upload and download progress throttling', () => {
     const { alovaInst, handlers, ready } = createProgressEnv();
     const Get = alovaInst.Get('/unit-test-download', {
       transform: () => 'downloaded',
-      throttle: 100
+      progressThrottle: 100
     });
     const progressFn = vi.fn();
     Get.onDownload(progressFn);

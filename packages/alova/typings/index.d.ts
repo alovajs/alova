@@ -164,7 +164,7 @@ export interface MethodRequestConfig {
    * Set to `0` to disable the throttling.
    * @default 300
    */
-  throttle?: number;
+  progressThrottle?: number;
 }
 export type AlovaMethodConfig<AG extends AlovaGenerics, Responded, Transformed> = {
   /**

@@ -186,7 +186,7 @@ export default class Method<AG extends AlovaGenerics = any> {
   public send(forceRequest = falseValue): Promise<AG['Responded']> {
     const instance = this;
     const { response, onDownload, onUpload, abort, fromCache } = sendRequest(instance, forceRequest);
-    const throttleTime = instance.config.throttle ?? DEFAULT_PROGRESS_THROTTLE_TIME;
+    const throttleTime = instance.config.progressThrottle ?? DEFAULT_PROGRESS_THROTTLE_TIME;
     len(instance.dhs) > 0 &&
       onDownload(
         throttleProgressUpdater(
